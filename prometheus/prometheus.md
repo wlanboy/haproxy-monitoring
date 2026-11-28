@@ -1,6 +1,6 @@
 # prometheus.yml
 
-Konfiguration des Prometheus-Servers für diesen Stack. Definiert zwei Scrape-Jobs.
+Konfiguration des Prometheus-Servers für diesen Stack. Sie definiert zwei Scrape-Jobs. Der Job `haproxy` liest die Metriken des nativen Prometheus-Exporters von HAProxy, der Job `blackbox-http` prüft jeden HAProxy-Backend-Server über den Blackbox Exporter per HTTP auf eine 2xx-Antwort.
 
 ## global
 
