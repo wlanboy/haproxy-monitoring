@@ -12,6 +12,16 @@
       "title": "HAProxy Stats-UI",
       "type": "link",
       "url": "http://localhost:8404/stats"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": ["haproxy-monitoring"],
+      "targetBlank": false,
+      "title": "Dashboards",
+      "type": "dashboards"
     }
   ],
   "templating": {
@@ -31,7 +41,24 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "${datasource}" },
-        "definition": "label_values(haproxy_server_active, proxy)",
+        "definition": "label_values(haproxy_server_active, instance)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": { "query": "label_values(haproxy_server_active, instance)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "label": "HAProxy",
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(haproxy_server_active{instance=~\"$instance\"}, proxy)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -39,7 +66,7 @@
         "name": "backend",
         "options": [],
         "query": {
-          "query": "label_values(haproxy_server_active, proxy)",
+          "query": "label_values(haproxy_server_active{instance=~\"$instance\"}, proxy)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -82,7 +109,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(haproxy_server_active{proxy=~\"$backend\"})",
+          "expr": "count(haproxy_server_active{instance=~\"$instance\",proxy=~\"$backend\"})",
           "instant": true,
           "legendFormat": "Instanzen gesamt",
           "refId": "A"
@@ -115,7 +142,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum(haproxy_server_status{proxy=~\"$backend\",state=\"UP\"})",
+          "expr": "sum(haproxy_server_status{instance=~\"$instance\",proxy=~\"$backend\",state=\"UP\"})",
           "instant": true,
           "legendFormat": "UP",
           "refId": "A"
@@ -151,7 +178,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(haproxy_server_status{proxy=~\"$backend\",state=\"UP\"} == 0) or vector(0)",
+          "expr": "count(haproxy_server_status{instance=~\"$instance\",proxy=~\"$backend\",state=\"UP\"} == 0) or vector(0)",
           "instant": true,
           "legendFormat": "DOWN",
           "refId": "A"
@@ -184,7 +211,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(count by (proxy) (haproxy_server_active{proxy=~\"$backend\"}))",
+          "expr": "count(count by (proxy) (haproxy_server_active{instance=~\"$instance\",proxy=~\"$backend\"}))",
           "instant": true,
           "legendFormat": "Backends",
           "refId": "A"
@@ -223,6 +250,16 @@
       },
       "gridPos": { "h": 4, "w": 24, "x": 0, "y": 6 },
       "id": 21,
+      "links": [
+        {
+          "title": "Traffic von $backend",
+          "url": "/d/haproxy-traffic/haproxy-traffic?var-backend=$backend&${instance:queryparam}&${__url_time_range}"
+        },
+        {
+          "title": "Probes von $backend",
+          "url": "/d/blackbox-http/blackbox-http?var-backend=$backend&${instance:queryparam}&${__url_time_range}"
+        }
+      ],
       "repeat": "backend",
       "repeatDirection": "v",
       "options": {
@@ -240,7 +277,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "haproxy_server_status{proxy=\"$backend\",state=\"UP\"}",
+          "expr": "haproxy_server_status{instance=~\"$instance\",proxy=\"$backend\",state=\"UP\"}",
           "instant": true,
           "legendFormat": "{{server}}",
           "refId": "A"
@@ -252,7 +289,7 @@
   ],
   "refresh": "30s",
   "schemaVersion": 38,
-  "tags": ["haproxy", "monitoring"],
+  "tags": ["haproxy", "monitoring", "haproxy-monitoring"],
   "time": { "from": "now-1h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",

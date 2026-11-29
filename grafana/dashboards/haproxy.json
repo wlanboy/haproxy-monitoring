@@ -12,6 +12,16 @@
       "title": "HAProxy Stats-UI",
       "type": "link",
       "url": "http://localhost:8404/stats"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": ["haproxy-monitoring"],
+      "targetBlank": false,
+      "title": "Dashboards",
+      "type": "dashboards"
     }
   ],
   "templating": {
@@ -31,7 +41,24 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "${datasource}" },
-        "definition": "label_values(haproxy_server_active, proxy)",
+        "definition": "label_values(haproxy_server_active, instance)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": { "query": "label_values(haproxy_server_active, instance)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "label": "HAProxy",
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(haproxy_server_active{instance=~\"$instance\"}, proxy)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
@@ -39,7 +66,7 @@
         "name": "backend",
         "options": [],
         "query": {
-          "query": "label_values(haproxy_server_active, proxy)",
+          "query": "label_values(haproxy_server_active{instance=~\"$instance\"}, proxy)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -82,7 +109,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(haproxy_server_active{proxy=~\"$backend\"})",
+          "expr": "count(haproxy_server_active{instance=~\"$instance\",proxy=~\"$backend\"})",
           "instant": true,
           "legendFormat": "Instanzen gesamt",
           "refId": "A"
@@ -115,7 +142,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum(haproxy_server_status{proxy=~\"$backend\",state=\"UP\"})",
+          "expr": "sum(haproxy_server_status{instance=~\"$instance\",proxy=~\"$backend\",state=\"UP\"})",
           "instant": true,
           "legendFormat": "UP",
           "refId": "A"
@@ -151,7 +178,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(haproxy_server_status{proxy=~\"$backend\",state=\"UP\"} == 0) or vector(0)",
+          "expr": "count(haproxy_server_status{instance=~\"$instance\",proxy=~\"$backend\",state=\"UP\"} == 0) or vector(0)",
           "instant": true,
           "legendFormat": "DOWN",
           "refId": "A"
@@ -184,7 +211,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(count by (proxy) (haproxy_server_active{proxy=~\"$backend\"}))",
+          "expr": "count(count by (proxy) (haproxy_server_active{instance=~\"$instance\",proxy=~\"$backend\"}))",
           "instant": true,
           "legendFormat": "Backends",
           "refId": "A"
@@ -194,68 +221,166 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "fieldConfig": {
         "defaults": {
           "custom": {
             "align": "left",
-            "cellOptions": { "type": "auto" },
+            "cellOptions": {
+              "type": "auto"
+            },
             "filterable": true
           },
           "noValue": "-"
         },
         "overrides": [
           {
-            "matcher": { "id": "byName", "options": "Aktiv" },
+            "matcher": {
+              "id": "byName",
+              "options": "Aktiv"
+            },
             "properties": [
-              { "id": "custom.width", "value": 100 },
-              { "id": "custom.cellOptions", "value": { "type": "color-background", "mode": "basic" } },
-              { "id": "color", "value": { "mode": "thresholds" } },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gesamt"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Verfügbar"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
               {
                 "id": "thresholds",
                 "value": {
                   "mode": "absolute",
                   "steps": [
-                    { "color": "red",    "value": null },
-                    { "color": "yellow", "value": 1 },
-                    { "color": "green",  "value": 3 }
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 0.001
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
                   ]
                 }
               }
             ]
           },
           {
-            "matcher": { "id": "byName", "options": "Gesamt" },
+            "matcher": {
+              "id": "byName",
+              "options": "Backend"
+            },
             "properties": [
-              { "id": "custom.width", "value": 90 }
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Traffic von ${__value.raw}",
+                    "url": "/d/haproxy-traffic/haproxy-traffic?var-backend=${__value.raw}&${instance:queryparam}&${__url_time_range}"
+                  }
+                ]
+              }
             ]
           }
         ]
       },
-      "gridPos": { "h": 32, "w": 24, "x": 0, "y": 4 },
+      "gridPos": {
+        "h": 32,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
       "id": 21,
       "options": {
         "cellHeight": "sm",
-        "footer": { "show": false },
+        "footer": {
+          "show": false
+        },
         "showHeader": true,
         "sortBy": []
       },
       "targets": [
         {
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum by (proxy) (haproxy_server_status{proxy=~\"$backend\",state=\"UP\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (proxy) (haproxy_server_status{instance=~\"$instance\",proxy=~\"$backend\",state=\"UP\"})",
           "instant": true,
           "format": "table",
           "legendFormat": "",
           "refId": "Aktiv"
         },
         {
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count by (proxy) (haproxy_server_active{proxy=~\"$backend\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count by (proxy) (haproxy_server_active{instance=~\"$instance\",proxy=~\"$backend\"})",
           "instant": true,
           "format": "table",
           "legendFormat": "",
           "refId": "Gesamt"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (proxy) (haproxy_server_status{instance=~\"$instance\",proxy=~\"$backend\",state=\"UP\"}) / count by (proxy) (haproxy_server_active{instance=~\"$instance\",proxy=~\"$backend\"})",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "",
+          "refId": "Verfuegbar"
         }
       ],
       "transformations": [
@@ -266,12 +391,23 @@
         {
           "id": "organize",
           "options": {
-            "excludeByName": { "Time": true, "__name__": true, "instance": true, "job": true },
-            "indexByName": { "proxy": 0, "Value #Aktiv": 1, "Value #Gesamt": 2 },
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "proxy": 0,
+              "Value #Aktiv": 1,
+              "Value #Gesamt": 2,
+              "Value #Verfuegbar": 3
+            },
             "renameByName": {
               "proxy": "Backend",
               "Value #Aktiv": "Aktiv",
-              "Value #Gesamt": "Gesamt"
+              "Value #Gesamt": "Gesamt",
+              "Value #Verfuegbar": "Verfügbar"
             }
           }
         }
@@ -282,7 +418,7 @@
   ],
   "refresh": "30s",
   "schemaVersion": 38,
-  "tags": ["haproxy", "monitoring"],
+  "tags": ["haproxy", "monitoring", "haproxy-monitoring"],
   "time": { "from": "now-1h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",

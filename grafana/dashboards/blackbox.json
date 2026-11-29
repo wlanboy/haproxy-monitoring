@@ -4,7 +4,18 @@
   "editable": true,
   "graphTooltip": 1,
   "id": null,
-  "links": [],
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": ["haproxy-monitoring"],
+      "targetBlank": false,
+      "title": "Dashboards",
+      "type": "dashboards"
+    }
+  ],
   "panels": [
     {
       "collapsed": false,
@@ -37,12 +48,12 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "value_and_name"
       },
-      "title": "Services gesamt",
+      "title": "Probes gesamt",
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(probe_success{job=\"blackbox-http\",instance=~\"$backend\"})",
-          "legendFormat": "Services",
+          "expr": "count(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"})",
+          "legendFormat": "Probes",
           "refId": "A"
         }
       ],
@@ -75,11 +86,11 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "value_and_name"
       },
-      "title": "Services UP",
+      "title": "Probes UP",
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "sum(probe_success{job=\"blackbox-http\",instance=~\"$backend\"})",
+          "expr": "sum(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"})",
           "legendFormat": "UP",
           "refId": "A"
         }
@@ -113,11 +124,11 @@
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
         "textMode": "value_and_name"
       },
-      "title": "Services DOWN",
+      "title": "Probes DOWN",
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "count(probe_success{job=\"blackbox-http\",instance=~\"$backend\"}) - sum(probe_success{job=\"blackbox-http\",instance=~\"$backend\"})",
+          "expr": "count(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"}) - sum(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"})",
           "legendFormat": "DOWN",
           "refId": "A"
         }
@@ -156,7 +167,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "avg(probe_duration_seconds{job=\"blackbox-http\",instance=~\"$backend\"})",
+          "expr": "avg(probe_duration_seconds{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"})",
           "legendFormat": "Ø",
           "refId": "A"
         }
@@ -198,12 +209,12 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "probe_success{job=\"blackbox-http\",instance=~\"$backend\"}",
+          "expr": "probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"}",
           "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
-      "title": "Probe Ergebnis pro Service (1=UP, 0=DOWN)",
+      "title": "Probe-Ergebnis pro Server (1=UP, 0=DOWN)",
       "type": "timeseries"
     },    
     {
@@ -238,12 +249,12 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "probe_duration_seconds{job=\"blackbox-http\",instance=~\"$backend\"}",
+          "expr": "probe_duration_seconds{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"}",
           "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ],
-      "title": "Probe-Dauer pro Service",
+      "title": "Probe-Dauer pro Server",
       "type": "timeseries"
     },
     {
@@ -278,7 +289,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "avg by (phase) (probe_http_duration_seconds{job=\"blackbox-http\",instance=~\"$backend\"})",
+          "expr": "avg by (phase) (probe_http_duration_seconds{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\",instance=~\"$server\"})",
           "legendFormat": "{{phase}}",
           "refId": "A"
         }
@@ -289,7 +300,7 @@
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["blackbox", "http", "probe"],
+  "tags": ["blackbox", "http", "probe", "haproxy-monitoring"],
   "templating": {
     "list": [
       {
@@ -307,21 +318,52 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "${datasource}" },
-        "definition": "label_values(probe_success{job=\"blackbox-http\"}, instance)",
+        "definition": "label_values(probe_success{job=\"blackbox-http\"}, haproxy_instance)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": { "query": "label_values(probe_success{job=\"blackbox-http\"}, haproxy_instance)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "label": "HAProxy",
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\"}, haproxy_backend)",
         "hide": 0,
         "includeAll": true,
         "allValue": ".*",
         "multi": true,
         "name": "backend",
         "options": [],
-        "query": {
-          "query": "label_values(probe_success{job=\"blackbox-http\"}, instance)",
-          "refId": "StandardVariableQuery"
-        },
+        "query": { "query": "label_values(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\"}, haproxy_backend)", "refId": "StandardVariableQuery" },
         "refresh": 2,
         "regex": "",
         "sort": 1,
         "label": "Backend",
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\"}, instance)",
+        "hide": 0,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "name": "server",
+        "options": [],
+        "query": { "query": "label_values(probe_success{job=\"blackbox-http\",haproxy_instance=~\"$instance\",haproxy_backend=~\"$backend\"}, instance)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "label": "Server",
         "type": "query"
       }
     ]
