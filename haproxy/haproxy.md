@@ -17,7 +17,7 @@ Der Container `haproxy` (Image `haproxy:3.3-alpine`, Benutzer `haproxy`) bindet 
 
 ## global und defaults
 
-`global` schreibt das Log im Format `raw` nach stdout, sodass es in `docker compose logs haproxy` erscheint, und begrenzt die Verbindungen auf `maxconn 4096`.
+`global` schreibt das Log im Format `raw` nach stdout, sodass es in `docker compose logs haproxy` erscheint, und begrenzt die Verbindungen auf `maxconn 4096`. Außerdem öffnet es die Runtime-API auf dem Unix-Socket `/tmp/haproxy.sock` (siehe [Runtime-API](#runtime-api)).
 
 `defaults` gilt für alle Frontends und Backends:
 
@@ -41,14 +41,35 @@ Das Frontend `stats` bündelt alle Endpunkte zur Überwachung. Es schreibt kein 
 | --- | --- | --- | --- |
 | `/healthz` | `monitor-uri /healthz` | ohne Login | Healthcheck des Containers in `docker-compose.yml` |
 | `/metrics` | `http-request use-service prometheus-exporter if { path /metrics }` | ohne Login | Prometheus-Job `haproxy` |
-| `/stats` | `stats uri /stats` | Basic Auth `stats` / `statssecret` | Browser |
-| `/stats;csv` | CSV-Export der Stats-Seite | Basic Auth `stats` / `statssecret` | `haproxy-config-generator` und `stats/stats.py` |
+| `/stats` | `stats uri /stats` | Basic Auth aus `.env` | Browser |
+| `/stats;csv` | CSV-Export der Stats-Seite | Basic Auth aus `.env` | `haproxy-config-generator` und `stats/stats.py` |
 
 `/healthz` und `/metrics` beantwortet HAProxy, bevor die Stats-Seite und damit `stats auth` greift. Die Stats-Seite lädt sich alle 10 Sekunden neu (`stats refresh 10s`), zeigt den Node-Namen (`stats show-node`) und eine Legende der Statusfarben (`stats show-legends`).
 
-Der Sidecar `haproxy-config-generator` liest den CSV-Export, um daraus die Probing-Targets für den Blackbox Exporter zu erzeugen. Seine Zugangsdaten in `config-generator/.env` müssen zu `stats auth` passen, sonst bricht er mit HTTP 401 ab. `start.sh` trägt `stats` und `statssecret` beim ersten Lauf ein.
+Die Zugangsdaten stehen nicht in `haproxy.cfg`. Die Zeile lautet:
 
-Einen Stats-Socket (`stats socket`) für die Runtime-API definiert `haproxy.cfg` nicht. Der Zugriff auf Statistiken läuft ausschließlich über HTTP auf Port 8404.
+```haproxy
+stats auth "${HAPROXY_STATS_USER}:${HAPROXY_STATS_PASSWORD}"
+```
+
+HAProxy setzt beim Laden die Umgebungsvariablen ein. `docker-compose.yml` übergibt beide Variablen aus der `.env` im Repo-Root an HAProxy und an den Sidecar `haproxy-config-generator`, der mit denselben Werten den CSV-Export liest. `start.sh` legt die `.env` beim ersten Lauf mit einem Zufallspasswort an. Nach einer Änderung an `.env` übernimmt `docker compose up -d` die neuen Werte, Compose erzeugt beide Container dann neu.
+
+## Runtime-API
+
+```haproxy
+stats socket /tmp/haproxy.sock mode 600 level admin expose-fd listeners
+```
+
+Der Socket liegt im Container und ist nur für den Benutzer `haproxy` lesbar, einen Port dafür gibt es nicht. Mit `level admin` lassen sich darüber Server in Wartung setzen, Gewichte ändern und Zustände abfragen. `expose-fd listeners` erlaubt einem neuen HAProxy-Prozess, die offenen Ports über den Socket zu übernehmen.
+
+`scripts/chaos.sh` nutzt den Socket über `docker compose exec haproxy socat ...`, um Ausfälle vorzuführen. Direkt geht es so:
+
+```bash
+echo "show servers state" | docker compose exec -T haproxy socat stdio unix-connect:/tmp/haproxy.sock
+echo "set server api_backend/api1 state maint" | docker compose exec -T haproxy socat stdio unix-connect:/tmp/haproxy.sock
+```
+
+Änderungen über die Runtime-API gelten nur bis zum nächsten Reload oder Neustart von HAProxy.
 
 ## Frontend http_in auf Port 8080
 
@@ -73,7 +94,16 @@ curl http://api.localhost:8080/
 
 ## Backends
 
-`backends.yml` setzt `domain: localhost` und listet 23 Backends mit je drei Servern. Alle Server zeigen auf `nginx:80` im internen Docker-Netz. Die Beschreibungen nennen teilweise andere Adressen, zum Beispiel `API Service (gmk.lan:8090)`, die tatsächliche Adresse ist aber in allen Fällen `nginx:80`.
+`backends.yml` setzt `domain: localhost` und listet 23 Backends mit je drei Servern. Alle Server zeigen auf den Container `nginx` im internen Docker-Netz. Die meisten nutzen Port 80, der normal antwortet. Die Beschreibungen nennen teilweise andere Adressen, zum Beispiel `API Service (gmk.lan:8090)`, die tatsächliche Adresse steht in `servers`.
+
+Vier Backends nutzen Demo-Ports von nginx mit absichtlich schlechtem Verhalten (siehe `nginx/nginx.conf`):
+
+| Backend | Server | Verhalten |
+| --- | --- | --- |
+| `payments_backend` | `nginx:80`, 2 × `nginx:8081` | zwei Server antworten nach 0,2 bis 1,5 Sekunden |
+| `orders_backend` | 3 × `nginx:8082`, `health_uri: /health` | 20 % der Antworten sind HTTP 500, `/health` liefert immer 200 |
+| `search_backend` | 2 × `nginx:80`, `nginx:8083` | der dritte Server wechselt alle zwei Minuten zwischen 200 und 503 |
+| `reporting_backend` | 2 × `nginx:80`, `nginx:8084` | der dritte Server antwortet nie und bleibt DOWN |
 
 | Feld | Pflicht | Bedeutung |
 | --- | --- | --- |
@@ -132,8 +162,9 @@ docker compose exec haproxy haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg -f 
 # Erzeugte Dateien gegen backends.yml prüfen
 uv run scripts/generate_haproxy.py --check
 
-# Stats als CSV abrufen
-curl -u stats:statssecret 'http://localhost:8404/stats;csv'
+# Stats als CSV abrufen (Zugangsdaten aus .env)
+set -a; . ./.env; set +a
+curl -u "$HAPROXY_STATS_USER:$HAPROXY_STATS_PASSWORD" 'http://localhost:8404/stats;csv'
 
 # Metriken des Exporters
 curl -s http://localhost:8404/metrics | grep haproxy_backend_active_servers
