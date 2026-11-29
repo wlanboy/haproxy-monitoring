@@ -1,0 +1,101 @@
+groups:
+  - name: haproxy-recording
+    rules:
+      # Requests pro Sekunde je Backend
+      - record: haproxy:backend_http_requests:rate5m
+        expr: sum by (instance, proxy) (rate(haproxy_backend_http_requests_total[5m]))
+
+      # Antworten pro Sekunde je Backend und Statusklasse (1xx ... 5xx, other)
+      - record: haproxy:backend_http_responses:rate5m
+        expr: sum by (instance, proxy, code) (rate(haproxy_backend_http_responses_total[5m]))
+
+      # Anteil der 5xx-Antworten je Backend (0 bis 1). Ohne Traffic NaN.
+      - record: haproxy:backend_http_5xx:ratio5m
+        expr: |
+          sum by (instance, proxy) (haproxy:backend_http_responses:rate5m{code="5xx"})
+            /
+          sum by (instance, proxy) (haproxy:backend_http_responses:rate5m)
+
+      # Anteil der aktiven Server je Backend (0 bis 1)
+      - record: haproxy:backend_servers_up:ratio
+        expr: |
+          sum by (instance, proxy) (haproxy_server_status{state="UP"})
+            /
+          count by (instance, proxy) (haproxy_server_status{state="UP"})
+
+  - name: haproxy-alerts
+    rules:
+      - alert: HAProxyBackendDown
+        expr: haproxy_backend_active_servers == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backend {{ $labels.proxy }} hat keinen aktiven Server"
+          description: "Auf {{ $labels.instance }} ist seit 1 Minute kein Server von {{ $labels.proxy }} aktiv. Anfragen an das Backend scheitern."
+
+      - alert: HAProxyBackendDegraded
+        expr: |
+          haproxy_backend_active_servers > 0
+            and on (instance, proxy)
+          haproxy:backend_servers_up:ratio < 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backend {{ $labels.proxy }} läuft nicht mit allen Servern"
+          description: "Auf {{ $labels.instance }} sind nur {{ $value }} Server von {{ $labels.proxy }} aktiv."
+
+      - alert: HAProxyServerDown
+        # Nur DOWN, nicht MAINT oder DRAIN: Wartung ist gewollt
+        expr: haproxy_server_status{state="DOWN"} == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Server {{ $labels.proxy }}/{{ $labels.server }} ist DOWN"
+          description: "Der Health-Check von {{ $labels.server }} in {{ $labels.proxy }} auf {{ $labels.instance }} schlägt seit 2 Minuten fehl."
+
+      - alert: HAProxyBackendHigh5xxRate
+        expr: |
+          haproxy:backend_http_5xx:ratio5m > 0.05
+            and on (instance, proxy)
+          haproxy:backend_http_requests:rate5m > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backend {{ $labels.proxy }} liefert {{ $value | humanizePercentage }} 5xx"
+          description: "Auf {{ $labels.instance }} sind seit 5 Minuten mehr als 5 % der Antworten von {{ $labels.proxy }} Serverfehler."
+
+  - name: blackbox-alerts
+    rules:
+      - alert: BlackboxProbeFailed
+        expr: probe_success{job="blackbox-http"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP-Probe für {{ $labels.instance }} schlägt fehl"
+          description: "Der Blackbox Exporter erreicht {{ $labels.haproxy_backend }}/{{ $labels.haproxy_server }} seit 2 Minuten nicht mit einer 2xx-Antwort."
+
+      - alert: BlackboxTargetsMissing
+        # Fängt einen stehengebliebenen oder abgestürzten config-generator ab
+        expr: absent(probe_success{job="blackbox-http"})
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keine Blackbox-Probes mehr"
+          description: "Prometheus hat seit 5 Minuten keine Probe-Ergebnisse. Der haproxy-config-generator hat vermutlich keine Targets geschrieben, siehe docker compose logs haproxy-config-generator."
+
+  - name: scrape-alerts
+    rules:
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: {{ $labels.instance }} nicht erreichbar"
+          description: "Prometheus kann {{ $labels.instance }} im Job {{ $labels.job }} seit 2 Minuten nicht scrapen."

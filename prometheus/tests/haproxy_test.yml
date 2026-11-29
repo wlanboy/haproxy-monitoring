@@ -1,0 +1,159 @@
+# Tests für prometheus/rules/haproxy.yml. Aufruf siehe prometheus/prometheus.md:
+#   docker run --rm -v "$PWD/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+#     prom/prometheus:latest test rules /etc/prometheus/tests/haproxy_test.yml
+rule_files:
+  - ../rules/haproxy.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: Backend ohne aktiven Server
+    interval: 15s
+    input_series:
+      - series: 'haproxy_backend_active_servers{instance="haproxy:8404",job="haproxy",proxy="api_backend"}'
+        values: '3 3 0x10'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: HAProxyBackendDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: HAProxyBackendDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: haproxy:8404
+              job: haproxy
+              proxy: api_backend
+            exp_annotations:
+              summary: "Backend api_backend hat keinen aktiven Server"
+              description: "Auf haproxy:8404 ist seit 1 Minute kein Server von api_backend aktiv. Anfragen an das Backend scheitern."
+
+  - name: Backend mit 2 von 3 Servern und ein Server DOWN
+    interval: 15s
+    input_series:
+      - series: 'haproxy_backend_active_servers{instance="haproxy:8404",job="haproxy",proxy="search_backend"}'
+        values: '2x30'
+      - series: 'haproxy_server_status{instance="haproxy:8404",job="haproxy",proxy="search_backend",server="search1",state="UP"}'
+        values: '1x30'
+      - series: 'haproxy_server_status{instance="haproxy:8404",job="haproxy",proxy="search_backend",server="search2",state="UP"}'
+        values: '1x30'
+      - series: 'haproxy_server_status{instance="haproxy:8404",job="haproxy",proxy="search_backend",server="search3",state="UP"}'
+        values: '0x30'
+      - series: 'haproxy_server_status{instance="haproxy:8404",job="haproxy",proxy="search_backend",server="search3",state="DOWN"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HAProxyBackendDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: haproxy:8404
+              job: haproxy
+              proxy: search_backend
+            exp_annotations:
+              summary: "Backend search_backend läuft nicht mit allen Servern"
+              description: "Auf haproxy:8404 sind nur 2 Server von search_backend aktiv."
+      - eval_time: 3m
+        alertname: HAProxyServerDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: haproxy:8404
+              job: haproxy
+              proxy: search_backend
+              server: search3
+              state: DOWN
+            exp_annotations:
+              summary: "Server search_backend/search3 ist DOWN"
+              description: "Der Health-Check von search3 in search_backend auf haproxy:8404 schlägt seit 2 Minuten fehl."
+
+  - name: Server in Wartung löst keinen ServerDown aus
+    interval: 15s
+    input_series:
+      - series: 'haproxy_server_status{instance="haproxy:8404",job="haproxy",proxy="api_backend",server="api1",state="DOWN"}'
+        values: '0x30'
+      - series: 'haproxy_server_status{instance="haproxy:8404",job="haproxy",proxy="api_backend",server="api1",state="MAINT"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HAProxyServerDown
+        exp_alerts: []
+
+  - name: 5xx-Rate über 5 Prozent
+    interval: 15s
+    input_series:
+      # 10 Requests/s, davon 2/s mit 5xx (20 %)
+      - series: 'haproxy_backend_http_requests_total{instance="haproxy:8404",job="haproxy",proxy="orders_backend"}'
+        values: '0+150x60'
+      - series: 'haproxy_backend_http_responses_total{instance="haproxy:8404",job="haproxy",proxy="orders_backend",code="2xx"}'
+        values: '0+120x60'
+      - series: 'haproxy_backend_http_responses_total{instance="haproxy:8404",job="haproxy",proxy="orders_backend",code="5xx"}'
+        values: '0+30x60'
+    promql_expr_test:
+      - expr: haproxy:backend_http_5xx:ratio5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'haproxy:backend_http_5xx:ratio5m{instance="haproxy:8404",proxy="orders_backend"}'
+            value: 0.2
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HAProxyBackendHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: haproxy:8404
+              proxy: orders_backend
+            exp_annotations:
+              summary: "Backend orders_backend liefert 20% 5xx"
+              description: "Auf haproxy:8404 sind seit 5 Minuten mehr als 5 % der Antworten von orders_backend Serverfehler."
+
+  - name: 5xx ohne nennenswerten Traffic
+    interval: 15s
+    input_series:
+      # eine Anfrage pro 5 Minuten, alle mit 5xx
+      - series: 'haproxy_backend_http_requests_total{instance="haproxy:8404",job="haproxy",proxy="mail_backend"}'
+        values: '0x19 1x20 2x20'
+      - series: 'haproxy_backend_http_responses_total{instance="haproxy:8404",job="haproxy",proxy="mail_backend",code="5xx"}'
+        values: '0x19 1x20 2x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: HAProxyBackendHigh5xxRate
+        exp_alerts: []
+
+  - name: Probe schlägt fehl
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="blackbox-http",instance="reporting-reporting3",haproxy_backend="reporting_backend",haproxy_server="reporting3"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BlackboxProbeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-http
+              instance: reporting-reporting3
+              haproxy_backend: reporting_backend
+              haproxy_server: reporting3
+            exp_annotations:
+              summary: "HTTP-Probe für reporting-reporting3 schlägt fehl"
+              description: "Der Blackbox Exporter erreicht reporting_backend/reporting3 seit 2 Minuten nicht mit einer 2xx-Antwort."
+
+  - name: Keine Probes vorhanden
+    interval: 15s
+    input_series:
+      - series: 'up{job="haproxy",instance="haproxy:8404"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BlackboxTargetsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-http
+            exp_annotations:
+              summary: "Keine Blackbox-Probes mehr"
+              description: "Prometheus hat seit 5 Minuten keine Probe-Ergebnisse. Der haproxy-config-generator hat vermutlich keine Targets geschrieben, siehe docker compose logs haproxy-config-generator."
+      - eval_time: 6m
+        alertname: ScrapeTargetDown
+        exp_alerts: []

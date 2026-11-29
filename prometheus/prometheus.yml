@@ -2,11 +2,22 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
 scrape_configs:
+  # Instanzliste aus config-generator/instances.txt, der Generator schreibt
+  # sie als file_sd-Datei (inkl. __scheme__ und __metrics_path__)
   - job_name: 'haproxy'
-    static_configs:
-      - targets: ['haproxy:8404']
-    metrics_path: /metrics
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/haproxy_instances.json
+        refresh_interval: 30s
 
   - job_name: 'blackbox-http'
     metrics_path: /probe
