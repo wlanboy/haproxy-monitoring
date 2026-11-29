@@ -1,0 +1,11 @@
+# HAProxy-Instanzen, die der Stack überwacht. Eine pro Zeile, '#' leitet
+# Kommentare ein. Gleiches Format wie stats/haproxy.txt:
+#   lb1.example.com                        -> http://lb1.example.com:8404/stats;csv
+#   lb2.example.com:9000                   -> http://lb2.example.com:9000/stats;csv
+#   https://lb3.example.com/haproxy?stats  -> URL wird übernommen, ;csv angehängt
+# Prometheus scrapt die Metriken jeder Instanz unter <schema>://<host>:<port>/metrics.
+# Alle Instanzen nutzen dieselben Stats-Zugangsdaten aus der .env im Repo-Root.
+# Änderungen übernimmt der Generator erst nach einem Neustart:
+#   docker compose restart haproxy-config-generator
+
+haproxy:8404

@@ -17,7 +17,11 @@ services:
       - SETGID
       - NET_BIND_SERVICE
     image: nginx:alpine
-    container_name: nginx
+    # Demo-Backends: Port 80 antwortet normal, 8081-8084 langsam, mit Fehlern,
+    # wechselnd und gar nicht (siehe nginx/nginx.conf)
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/demo.js:/etc/nginx/demo.js:ro
     networks:
       - monitoring
     restart: unless-stopped
@@ -25,10 +29,13 @@ services:
   haproxy:
     <<: *hardening
     image: haproxy:3.3-alpine
-    container_name: haproxy
     user: haproxy
     depends_on:
       - nginx
+    environment:
+      # in haproxy.cfg als "stats auth" verwendet
+      - HAPROXY_STATS_USER=${HAPROXY_STATS_USER:-stats}
+      - HAPROXY_STATS_PASSWORD=${HAPROXY_STATS_PASSWORD:?HAPROXY_STATS_PASSWORD fehlt in .env, einmal ./start.sh ausführen}
     # backends.cfg und hosts.map erzeugt scripts/generate_haproxy.py aus haproxy/backends.yml
     command: ["haproxy", "-f", "/usr/local/etc/haproxy/haproxy.cfg", "-f", "/usr/local/etc/haproxy/backends.cfg"]
     volumes:
@@ -53,7 +60,6 @@ services:
   blackbox:
     <<: *hardening
     image: prom/blackbox-exporter:latest
-    container_name: blackbox
     user: nobody  # Image laeuft sonst als root; HTTP-Probes brauchen keine Rechte (ICMP braeuchte NET_RAW)
     read_only: true
     volumes:
@@ -67,18 +73,23 @@ services:
   haproxy-config-generator:
     <<: *hardening
     build: ./config-generator
-    container_name: haproxy-config-generator
     read_only: true  # schreibt nur ins Volume /output
     depends_on:
       haproxy:
         condition: service_healthy
     volumes:
       - prometheus_targets:/output
+      - ./config-generator/instances.txt:/config/instances.txt:ro
     env_file:
-      - ./config-generator/.env
+      - path: ./config-generator/.env
+        required: false
     environment:
-      - HAPROXY_STATS_URL=http://haproxy:8404/stats;csv
+      # environment hat Vorrang vor env_file
+      - HAPROXY_STATS_USER=${HAPROXY_STATS_USER:-stats}
+      - HAPROXY_STATS_PASSWORD=${HAPROXY_STATS_PASSWORD:?HAPROXY_STATS_PASSWORD fehlt in .env, einmal ./start.sh ausführen}
+      - INSTANCES_FILE=/config/instances.txt
       - OUTPUT_FILE=/output/haproxy_backends.json
+      - INSTANCES_OUTPUT_FILE=/output/haproxy_instances.json
     networks:
       - monitoring
     restart: unless-stopped
@@ -86,9 +97,9 @@ services:
   prometheus:
     <<: *hardening
     image: prom/prometheus:latest
-    container_name: prometheus
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
       - prometheus_targets:/etc/prometheus/targets:ro
     ports:
@@ -108,10 +119,29 @@ services:
       - monitoring
     restart: unless-stopped
 
+  alertmanager:
+    <<: *hardening
+    image: prom/alertmanager:latest
+    read_only: true  # schreibt nur ins Volume /alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"  # nur lokal: Alertmanager hat keinen Login
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    networks:
+      - monitoring
+    restart: unless-stopped
+
   grafana:
     <<: *hardening
     image: grafana/grafana:latest
-    container_name: grafana
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
@@ -119,8 +149,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD fehlt in .env, einmal ./start.sh ausführen}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/haproxy.json
       - GF_ANALYTICS_REPORTING_ENABLED=false
@@ -139,7 +169,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Lastgenerator für das Traffic-Dashboard. Startet nur mit Profil "load":
+  #   docker compose --profile load up -d loadgen
+  loadgen:
+    <<: *hardening
+    image: curlimages/curl:latest
+    profiles: [load]
+    read_only: true
+    entrypoint: ["sh", "/load.sh"]
+    volumes:
+      - ./loadgen/load.sh:/load.sh:ro
+      - ./haproxy/hosts.map:/hosts.map:ro
+    environment:
+      - CONCURRENCY=${LOAD_CONCURRENCY:-4}
+      - PAUSE=${LOAD_PAUSE:-0.2}
+    depends_on:
+      haproxy:
+        condition: service_healthy
+    networks:
+      - monitoring
+    restart: unless-stopped
+
 volumes:
+  alertmanager_data:
   prometheus_data:
   prometheus_targets:
   grafana_data:
