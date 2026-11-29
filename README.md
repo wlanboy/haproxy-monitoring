@@ -53,7 +53,7 @@ Vollständiger Monitoring-Stack für HAProxy mit Prometheus, Grafana und Blackbo
 - Docker Engine ≥ 24
 - Docker Compose ≥ 2.x
 
-> Keine externen DNS-Abhängigkeiten – alle Backends laufen intern über den `nginx`-Container im selben Docker-Netzwerk.
+> Es gibt keine externen DNS-Abhängigkeiten, alle Backends laufen intern über den `nginx`-Container im selben Docker-Netzwerk.
 
 ## Schritt-für-Schritt-Anleitung
 
@@ -113,8 +113,8 @@ Alle 23 Backends sind sofort sichtbar. Da alle Server auf `nginx:80` zeigen, sol
 
 Zwei Job-Gruppen müssen den Status **UP** haben:
 
-- `haproxy` – scrapt HAProxy-Metriken direkt
-- `blackbox-http` – 69 Probing-Targets, eins pro Server (23 Backends × 3 Server)
+- `haproxy` scrapt HAProxy-Metriken direkt
+- `blackbox-http` hat 69 Probing-Targets, eins pro Server (23 Backends × 3 Server)
 
 Testabfragen:
 
@@ -134,9 +134,11 @@ Anmeldedaten: `admin` / `admin` (bitte nach dem ersten Login ändern)
 
 | Dashboard | Inhalt |
 | --- | --- |
-| **HAProxy Backend Monitor** | Ampelsystem + Session/Traffic-Tabelle pro Backend |
+| **HAProxy Backend Monitor** | Zähler für Server UP/DOWN und Tabelle mit aktiven Servern pro Backend als Ampel |
 | **Blackbox Exporter** | HTTP-Erreichbarkeit und Latenzen aller 69 Server (23 Services) |
-| **HAProxy Registry** | Übersicht aller registrierten Backends |
+| **HAProxy Registry** | Zustand jedes Servers, ein Panel pro Backend |
+
+Panels, PromQL-Abfragen und Provisioning der Dashboards beschreibt [grafana/dashboards.md](grafana/dashboards.md).
 
 ### 7. Passwort ändern (empfohlen)
 
@@ -156,67 +158,46 @@ environment:
 | Dienst | Port | URL | Zugang |
 | --- | --- | --- | --- |
 | Grafana | 3000 | <http://localhost:3000> | admin / admin |
-| Prometheus | 9090 | <http://localhost:9090> | — |
-| Blackbox Exporter UI | 9115 | <http://localhost:9115> | — |
-| Blackbox Exporter Metrics | 9115 | <http://localhost:9115/metrics> | — |
+| Prometheus | 9090 | <http://localhost:9090> | ohne Login |
+| Blackbox Exporter UI | 9115 | <http://localhost:9115> | ohne Login |
+| Blackbox Exporter Metrics | 9115 | <http://localhost:9115/metrics> | ohne Login |
 | HAProxy Stats-UI | 8404 | <http://localhost:8404/stats> | stats / statssecret |
-| HAProxy Prometheus-Metrics | 8404 | <http://localhost:8404/metrics> | — |
-| HAProxy Proxy | 8080 | <http://localhost:8080> | — |
+| HAProxy Prometheus-Metrics | 8404 | <http://localhost:8404/metrics> | ohne Login |
+| HAProxy Proxy | 8080 | <http://localhost:8080> | ohne Login |
 
-Prometheus (9090) und Blackbox Exporter (9115) sind nur an `127.0.0.1` gebunden. Beide sind ohne Login erreichbar: Über `/probe?target=…` würde der Blackbox Exporter beliebige URLs aus dem Docker-Netz abrufen. Prometheus gibt alle gesammelten Metriken und die Ziel-Liste preis. Von einem anderen Rechner aus geht der Zugriff per SSH-Tunnel, z. B. `ssh -L 9090:localhost:9090 <host>`.
+Prometheus (9090) und Blackbox Exporter (9115) sind nur an `127.0.0.1` gebunden. Beide sind ohne Login erreichbar. Über `/probe?target=…` würde der Blackbox Exporter beliebige URLs aus dem Docker-Netz abrufen. Prometheus gibt alle gesammelten Metriken und die Ziel-Liste preis. Von einem anderen Rechner aus geht der Zugriff per SSH-Tunnel, z. B. `ssh -L 9090:localhost:9090 <host>`.
 
 ## HAProxy-Konfiguration
 
-Die Konfiguration verteilt sich auf vier Dateien unter [haproxy/](haproxy/):
+Die Konfiguration verteilt sich auf vier Dateien unter [haproxy/](haproxy/). Von Hand gepflegt werden `backends.yml` (Backends, Server, Hosts) und `haproxy.cfg` (`global`, `defaults`, Stats-Frontend und HTTP-Frontend). [scripts/generate_haproxy.py](scripts/generate_haproxy.py) erzeugt aus `backends.yml` die Dateien `backends.cfg` und `hosts.map`. Das Frontend auf Port 8080 wählt das Backend über den Host-Header, im Demo-Setup gibt es 23 Backends mit je 3 Servern auf `nginx:80`.
 
-| Datei | Inhalt | Pflege |
-| --- | --- | --- |
-| [backends.yml](haproxy/backends.yml) | Liste der Backends mit Servern, Hosts und optionalem Check-Pfad | von Hand |
-| [haproxy.cfg](haproxy/haproxy.cfg) | `global`, `defaults`, Stats-Frontend und HTTP-Frontend | von Hand |
-| [backends.cfg](haproxy/backends.cfg) | Backend-Blöcke | erzeugt |
-| [hosts.map](haproxy/hosts.map) | Zuordnung Host-Header → Backend | erzeugt |
+Frontends, Health-Checks, Stats-Seite und die Felder von `backends.yml` erklärt [haproxy/haproxy.md](haproxy/haproxy.md).
 
-[scripts/generate_haproxy.py](scripts/generate_haproxy.py) erzeugt die beiden letzten Dateien aus `backends.yml`. Sie liegen im Repo, damit der Stack ohne vorherigen Generator-Lauf startet. HAProxy lädt `haproxy.cfg` und `backends.cfg` nacheinander (`command` in `docker-compose.yml`).
+## Neues Backend hinzufügen
 
-Im Demo-Setup gibt es 23 Backends mit je 3 Servern, die alle auf `nginx:80` im internen Docker-Netzwerk zeigen.
+1. Einen Eintrag in `haproxy/backends.yml` ergänzen.
+2. `uv run scripts/generate_haproxy.py` ausführen.
+3. HAProxy mit `docker compose kill -s HUP haproxy` ohne Unterbrechung neu laden.
 
-Health-Check und Server-Optionen stehen einmal in der `defaults`-Sektion und gelten für alle Backends:
+Die Felder und Prüfungen des Generators stehen in [haproxy/haproxy.md](haproxy/haproxy.md#backend-hinzufügen).
 
-```haproxy
-option httpchk
-http-check send meth GET uri /
-http-check expect rstatus 2[0-9][0-9]|3[0-9][0-9]
-default-server check inter 10s fall 3 rise 2
-```
+Das Blackbox-Target für Prometheus muss **nicht** manuell gepflegt werden.
+Der Sidecar `haproxy-config-generator` liest alle 60 Sekunden alle Backends
+und deren Server-Adresse direkt aus dem HAProxy-Stats-CSV-Endpunkt
+(`http://haproxy:8404/stats;csv`) aus und schreibt sie als
+[file_sd-Target-Datei](https://prometheus.io/docs/guides/file-sd/) nach
+`prometheus_targets:/haproxy_backends.json`, allerdings nur, wenn sich die
+Zielliste geändert hat. Prometheus liest diese Datei
+über `file_sd_configs` und übernimmt neue Targets anhand von
+`refresh_interval: 30s` ohne Reload.
 
-| Parameter | Bedeutung |
-| --- | --- |
-| `inter 10s` | Health-Check-Interval |
-| `fall 3` | 3 fehlgeschlagene Checks → Server DOWN |
-| `rise 2` | 2 erfolgreiche Checks → Server wieder UP |
+Der Generator erkennt das neue Backend beim nächsten
+Durchlauf (spätestens nach 60s, einstellbar über `INTERVAL` in
+`config-generator/.env`) und schreibt die Zielliste neu. Im Log steht dann
+z. B. `Zielliste geändert (+1/-0)`. Prometheus übernimmt die Datei innerhalb
+von weiteren 30s.
 
-Das Frontend auf Port 8080 wählt das Backend über den Host-Header und schlägt ihn in `hosts.map` nach. `<**1. `haproxy/backends.yml` – Eintrag ergänzen:**
-
-```yaml
-  - name: mein
-    description: "Mein Service"
-    servers: [mein-host:8080, mein-host2:8080]
-    # optional:
-    hosts: [mein.localhost, mein.example.org]   # Standard: mein.localhost
-    health_uri: /health                         # Standard: / aus defaults
-```
-
-Daraus entstehen das Backend `mein_backend` mit den Servern `mein1` und `mein2` und die Map-Einträge für das Routing. Endet der Name auf eine Ziffer, bekommen die Server einen Bindestrich (`gmk8090-1`). Mit `health_uri` schreibt der Generator eine eigene `http-check send`- und `http-check expect`-Zeile ins Backend, weil Backends mit eigenen Check-Regeln die aus `defaults` komplett ersetzen.
-
-**2. Dateien erzeugen:**
-
-```bash
-uv run scripts/generate_haproxy.py
-```
-
-Das Skript bricht bei doppelten Namen oder Hosts und bei Servern ohne Port mit einer Fehlermeldung ab. `--check` schreibt nichts und endet mit Exit-Code 1, wenn `backends.cfg` oder `hosts.map` nicht zu `backends.yml` passen. Eine CI-Pipeline erkennt damit vergessene Generator-Läufe.
-
-ogs anzeigen
+## Logs anzeigen
 
 ```bash
 # Alle Container
@@ -228,46 +209,6 @@ docker compose logs -f prometheus
 docker compose logs -f blackbox
 docker compose logs -f grafana
 ```
-
-## Neues Backend hinzufügen
-
-**1. `haproxy/haproxy.cfg` – Backend-Sektion ergänzen:**
-
-```haproxy
-backend mein_backend
-    description "Mein Service"
-    server meinserver mein-host:8080
-```
-
-Health-Check-Optionen kommen aus `defaults`. Weicht der Check-Pfad ab, reicht im Backend `http-check send meth GET uri /health` (zusammen mit einer eigenen `http-check expect`-Zeile, weil Backends mit eigenen Check-Regeln die aus `defaults` komplett ersetzen).
-
-Damit das Backend über Port 8080 erreichbar ist, im Frontend `http_in` eine Routing-Zeile ergänzen:
-
-```haproxy
-    use_backend mein_backend if { var(txn.host) -m str mein.localhost }
-```
-
-Das Blackbox-Target für Prometheus muss **nicht** manuell gepflegt werden.
-Der Sidecar `haproxy-config-generator` liest alle 60 Sekunden alle Backends
-und deren Server-Adresse direkt aus dem HAProxy-Stats-CSV-Endpunkt
-(`http://haproxy:8404/stats;csv`) aus und schreibt sie als
-[file_sd-Target-Datei](https://prometheus.io/docs/guides/file-sd/) nach
-`prometheus_targets:/haproxy_backends.json`, allerdings nur, wenn sich die
-Zielliste geändert hat. Prometheus liest diese Datei
-über `file_sd_configs` und übernimmt neue Targets automatisch anhand von
-`refresh_interval: 30s` – ganz ohne Prometheus-Reload.
-
-**3. HAProxy neu laden (ohne Downtime):**
-
-```bash
-docker compose kill -s HUP haproxy
-```
-
-Mehr ist nicht nötig. Der Generator erkennt das neue Backend beim nächsten
-Durchlauf (spätestens nach 60s, einstellbar über `INTERVAL` in
-`config-generator/.env`) und schreibt die Zielliste neu. Im Log steht dann
-z. B. `Zielliste geändert (+1/-0)`. Prometheus übernimmt die Datei innerhalb
-von weiteren 30s.
 
 ## Troubleshooting
 
