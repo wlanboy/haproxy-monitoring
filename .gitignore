@@ -1,4 +1,7 @@
 __pycache__/
+.ruff_cache/
+.pytest_cache/
+.env
 config-generator/.env
 stats/.env
 stats/haproxy.txt
