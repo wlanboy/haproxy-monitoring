@@ -183,6 +183,24 @@ Beim Umstieg von einer älteren Version dieses Repos behält ein vorhandenes Vol
 
 Prometheus (9090), Alertmanager (9093) und Blackbox Exporter (9115) sind nur an `127.0.0.1` gebunden. Alle drei sind ohne Login erreichbar. Über `/probe?target=…` würde der Blackbox Exporter beliebige URLs aus dem Docker-Netz abrufen. Prometheus gibt alle gesammelten Metriken und die Ziel-Liste preis, über den Alertmanager ließen sich Alerts stummschalten. Von einem anderen Rechner aus geht der Zugriff per SSH-Tunnel, z. B. `ssh -L 9090:localhost:9090 <host>`.
 
+## Dokumentation
+
+Jeder Bestandteil des Stacks hat eine eigene Beschreibung:
+
+| Aspekt | Datei |
+| --- | --- |
+| Compose, Start, `.env`, Härtung | [docker-compose.md](docker-compose.md) |
+| HAProxy | [haproxy/haproxy.md](haproxy/haproxy.md) |
+| Demo-Backends (nginx) | [nginx/nginx.md](nginx/nginx.md) |
+| Prometheus und Alert-Regeln | [prometheus/prometheus.md](prometheus/prometheus.md) |
+| Alertmanager | [alertmanager/alertmanager.md](alertmanager/alertmanager.md) |
+| Blackbox Exporter | [blackbox/blackbox.md](blackbox/blackbox.md) |
+| Config-Generator (Sidecar) | [config-generator/README.md](config-generator/README.md) |
+| Grafana-Dashboards | [grafana/dashboards.md](grafana/dashboards.md) |
+| Lastgenerator | [loadgen/loadgen.md](loadgen/loadgen.md) |
+| Ausfälle vorführen | [scripts/chaos.md](scripts/chaos.md) |
+| Stats-Skript | [stats/README.md](stats/README.md) |
+
 ## HAProxy-Konfiguration
 
 Die Konfiguration verteilt sich auf vier Dateien unter [haproxy/](haproxy/). Von Hand gepflegt werden `backends.yml` (Backends, Server, Hosts) und `haproxy.cfg` (`global`, `defaults`, Stats-Frontend und HTTP-Frontend). [scripts/generate_haproxy.py](scripts/generate_haproxy.py) erzeugt aus `backends.yml` die Dateien `backends.cfg` und `hosts.map`. Das Frontend auf Port 8080 wählt das Backend über den Host-Header. Im Demo-Setup gibt es 23 Backends mit je 3 Servern auf dem Container `nginx`.
