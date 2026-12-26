@@ -1,0 +1,64 @@
+# haproxy-monitoring
+
+> Docker-Compose-Stack, der HAProxy mit Prometheus, Alertmanager, Grafana und Blackbox Exporter überwacht und dafür 23 Demo-Backends auf einem internen nginx-Container simuliert.
+
+Alle 23 Backends mit je 3 Servern zeigen auf den Container `nginx`. Vier davon nutzen Demo-Ports mit Fehlerbildern, nämlich `payments_backend` (8081, langsam), `orders_backend` (8082, 20 % HTTP 500), `search_backend` (8083, wechselt alle zwei Minuten zwischen 200 und 503) und `reporting_backend` (8084, antwortet nie). Ein Sidecar liest alle 60 Sekunden die Stats-CSV jeder HAProxy-Instanz und schreibt `file_sd`-Targets für Prometheus. Vier Grafana-Dashboards zeigen Serverzustände, Traffic, Blackbox-Probing und eine Backend-Registry. Alert-Regeln gehen an den Alertmanager, der keinen Empfänger eingetragen hat.
+
+Voraussetzungen: Docker Engine ab 24 und Docker Compose ab 2.24.
+
+Anwendung: `./start.sh` legt beim ersten Lauf `.env` mit Zufallspasswörtern für Stats-Seite und Grafana an, baut das Generator-Image und startet `docker compose up -d`. Manuell geht es mit `cp .env.example .env`, Passwörter eintragen, `docker compose up -d`. Last für das Traffic-Dashboard erzeugt `docker compose --profile load up -d loadgen`, Ausfälle führt `scripts/chaos.sh list|maint|drain|ready|backend-down|random|reset` vor. Ein neues Backend kommt als Eintrag in `haproxy/backends.yml`, danach `uv run scripts/generate_haproxy.py` und `docker compose kill -s HUP haproxy`.
+
+Dienste und Ports:
+
+- `haproxy` (`haproxy:3.3-alpine`): 8080 Proxy, 8404 Stats-UI (`/stats`, Login aus `.env`) und Prometheus-Metriken (`/metrics`)
+- `grafana`: 3000, Login aus `.env`
+- `prometheus`: 9090, nur an `127.0.0.1`, ohne Login
+- `alertmanager`: 9093, nur an `127.0.0.1`, ohne Login
+- `blackbox`: 9115, nur an `127.0.0.1`, ohne Login
+- `nginx`: intern, Port 80 und Demo-Ports 8081 bis 8084
+- `haproxy-config-generator`: intern, Sidecar ohne Port
+- `loadgen`: intern, nur mit Profil `load`
+
+## Docs
+
+- [README.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/README.md): Architektur, Schritt-für-Schritt-Anleitung, Dienste und Ports, Demo-Backends, Last, Ausfälle, Alerting, mehrere Instanzen, Troubleshooting
+- [docker-compose.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/docker-compose.md): Compose, Start, `.env` und Härtung
+- [haproxy/haproxy.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/haproxy/haproxy.md): Frontends, Health-Checks, Stats-Seite, Runtime-API, Felder von `backends.yml`
+- [nginx/nginx.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/nginx/nginx.md): Demo-Backends
+- [prometheus/prometheus.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/prometheus/prometheus.md): Scrape-Jobs, Alert-Regeln und Regel-Tests mit `promtool`
+- [alertmanager/alertmanager.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/alertmanager/alertmanager.md): Alertmanager
+- [blackbox/blackbox.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/blackbox/blackbox.md): Blackbox Exporter
+- [config-generator/README.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/config-generator/README.md): Sidecar `generate_targets.py` und Instanzliste
+- [grafana/dashboards.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/grafana/dashboards.md): Panels, PromQL-Abfragen und Provisioning der Dashboards
+- [loadgen/loadgen.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/loadgen/loadgen.md): Lastgenerator
+- [scripts/chaos.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/scripts/chaos.md): Ausfälle über die Runtime-API vorführen
+- [stats/README.md](https://github.com/wlanboy/haproxy-monitoring/blob/main/stats/README.md): Stats-Skript, das Backends einer oder mehrerer Instanzen nach Suchmuster anzeigt
+
+## Compose und Konfiguration
+
+- [docker-compose.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/docker-compose.yml): alle Dienste mit gemeinsamer Härtung (`cap_drop: ALL`, `no-new-privileges`)
+- [.env.example](https://github.com/wlanboy/haproxy-monitoring/blob/main/.env.example): Vorlage für Stats- und Grafana-Zugangsdaten
+- [haproxy/haproxy.cfg](https://github.com/wlanboy/haproxy-monitoring/blob/main/haproxy/haproxy.cfg): `global`, `defaults`, Stats-Frontend und HTTP-Frontend, von Hand gepflegt
+- [haproxy/backends.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/haproxy/backends.yml): Backends, Server und Hosts, von Hand gepflegt
+- [haproxy/backends.cfg](https://github.com/wlanboy/haproxy-monitoring/blob/main/haproxy/backends.cfg): aus `backends.yml` erzeugt
+- [haproxy/hosts.map](https://github.com/wlanboy/haproxy-monitoring/blob/main/haproxy/hosts.map): Host-Header zu Backend, aus `backends.yml` erzeugt
+- [nginx/nginx.conf](https://github.com/wlanboy/haproxy-monitoring/blob/main/nginx/nginx.conf): Port 80 und Demo-Ports
+- [nginx/demo.js](https://github.com/wlanboy/haproxy-monitoring/blob/main/nginx/demo.js): njs-Skript für die Fehlerbilder
+- [prometheus/prometheus.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/prometheus/prometheus.yml): Scrape-Jobs `haproxy` und `blackbox-http` über `file_sd_configs`
+- [prometheus/rules/haproxy.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/prometheus/rules/haproxy.yml): Recording- und Alert-Regeln
+- [prometheus/tests/haproxy_test.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/prometheus/tests/haproxy_test.yml): Unit-Tests der Regeln für `promtool test rules`
+- [alertmanager/alertmanager.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/alertmanager/alertmanager.yml): Routing ohne Empfänger, mit auskommentierten Beispielen
+- [blackbox/blackbox.yml](https://github.com/wlanboy/haproxy-monitoring/blob/main/blackbox/blackbox.yml): Modul `http_2xx`
+- [grafana/dashboards/](https://github.com/wlanboy/haproxy-monitoring/tree/main/grafana/dashboards): Dashboards `haproxy.json`, `haproxy-traffic.json`, `haproxy-registry.json`, `blackbox.json`
+- [grafana/provisioning/](https://github.com/wlanboy/haproxy-monitoring/tree/main/grafana/provisioning): Provisioning von Datenquelle und Dashboards
+
+## Skripte und Generator
+
+- [start.sh](https://github.com/wlanboy/haproxy-monitoring/blob/main/start.sh): `.env` anlegen, Image bauen, Stack starten
+- [scripts/generate_haproxy.py](https://github.com/wlanboy/haproxy-monitoring/blob/main/scripts/generate_haproxy.py): erzeugt `backends.cfg` und `hosts.map` aus `backends.yml`
+- [scripts/chaos.sh](https://github.com/wlanboy/haproxy-monitoring/blob/main/scripts/chaos.sh): Server über die Runtime-API in Wartung setzen
+- [config-generator/generate_targets.py](https://github.com/wlanboy/haproxy-monitoring/blob/main/config-generator/generate_targets.py): schreibt `haproxy_instances.json` und `haproxy_backends.json`
+- [config-generator/instances.txt](https://github.com/wlanboy/haproxy-monitoring/blob/main/config-generator/instances.txt): überwachte HAProxy-Instanzen, im Demo-Setup `haproxy:8404`
+- [config-generator/Dockerfile](https://github.com/wlanboy/haproxy-monitoring/blob/main/config-generator/Dockerfile): Image des Sidecars
+- [loadgen/load.sh](https://github.com/wlanboy/haproxy-monitoring/blob/main/loadgen/load.sh): Anfragen an alle Hosts aus `hosts.map`
+- [stats/stats.py](https://github.com/wlanboy/haproxy-monitoring/blob/main/stats/stats.py): Traffic und Zustand von Backends nach Suchmuster
